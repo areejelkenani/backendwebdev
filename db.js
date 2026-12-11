@@ -60,7 +60,7 @@ const createOrdersTable = `CREATE TABLE IF NOT EXISTS orders (
 )`;
 
 // 4. ORDER_ITEMS: one row per product in an order.
-// It links orders and products (many-to-many), like REVIEWS linked USERS and TRIPS in Lab 7.
+// It is the junction table that links orders and products (a many-to-many relationship).
 // The price charged is copied here, so later price changes never change an old invoice.
 const createOrderItemsTable = `CREATE TABLE IF NOT EXISTS order_items (
     id INT AUTO_INCREMENT PRIMARY KEY,

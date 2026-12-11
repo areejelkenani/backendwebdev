@@ -7,11 +7,22 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const { notFound, errorHandler } = require('./middlewares/errorHandler');
+const authRoutes = require('./routes/authRoutes');
+const userRoutes = require('./routes/userRoutes');
 
 const app = express();
 
 // Built-in middleware: reads JSON request bodies into req.body
 app.use(express.json());
+
+// If a request has no body at all, Express leaves req.body undefined.
+// Setting it to an empty object means the validators reply with a clear 400 instead of crashing.
+app.use((req, res, next) => {
+    if (req.body === undefined) {
+        req.body = {};
+    }
+    return next();
+});
 
 // Third-party middleware: only the frontend's address may call the API,
 // and credentials: true lets the browser send the authToken cookie
@@ -28,7 +39,9 @@ app.get('/', (req, res) => {
     return res.status(200).json({ message: 'Provisions API is running' });
 });
 
-// Feature routes (auth, users, products, orders) are added in the next feature branches.
+// Feature routes
+app.use('/auth', authRoutes);
+app.use('/users', userRoutes);
 
 // Any URL that matched no route
 app.use(notFound);

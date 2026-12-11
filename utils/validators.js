@@ -1,6 +1,14 @@
-const sanitizeInput = (value) => {
-    if (typeof value !== 'string') return '';
-    return value.trim().toLowerCase();
+// utils/validators.js
+// Server-side input checks. Every check returns an error message (string) or null when the value is fine.
+// The frontend also checks inputs, but only these server checks can be trusted.
+
+const ROLES = ['admin', 'client'];
+const APPROVAL_STATUSES = ['pending', 'approved', 'rejected'];
+
+// Emails are stored trimmed and in lower case, so "Chef@Cafe.com" and "chef@cafe.com" are the same account
+const normalizeEmail = (email) => {
+    if (typeof email !== 'string') return '';
+    return email.trim().toLowerCase();
 };
 
 const isValidEmail = (email) => {
@@ -8,21 +16,11 @@ const isValidEmail = (email) => {
     return typeof email === 'string' && emailRegex.test(email);
 };
 
+// 8+ characters with at least one lower case, upper case, number and special character
 const isStrongPassword = (password) => {
     if (typeof password !== 'string') return false;
-
     const passRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
     return passRegex.test(password);
-};
-
-const validateRequired = (fields, requiredKeys) => {
-    for (const key of requiredKeys) {
-        if (typeof fields[key] !== 'string' ||
-            !fields[key].trim()) {
-            return `${key} is required`;
-        }
-    }
-    return null;
 };
 
 const validateEmail = (email) => {
@@ -34,16 +32,76 @@ const validateEmail = (email) => {
 const validatePassword = (password) => {
     if (!password) return 'Password is required';
     if (!isStrongPassword(password)) {
-        return 'Password must have 8+ chars, upper, lower, number, and special char';
+        return 'Password must have 8+ characters, upper case, lower case, a number and a special character';
     }
     return null;
 };
 
+// A required text field: must be a non-empty string no longer than maxLength
+const validateText = (value, fieldName, maxLength) => {
+    if (typeof value !== 'string' || !value.trim()) return `${fieldName} is required`;
+    if (value.trim().length > maxLength) return `${fieldName} must be ${maxLength} characters or fewer`;
+    return null;
+};
+
+// An optional text field: may be missing or empty, but if given it must fit the column
+const validateOptionalText = (value, fieldName, maxLength) => {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string') return `${fieldName} must be text`;
+    if (value.trim().length > maxLength) return `${fieldName} must be ${maxLength} characters or fewer`;
+    return null;
+};
+
+// Phone numbers: digits, spaces, + and - only, 6 to 30 characters
+const validatePhone = (phone) => {
+    if (phone === undefined || phone === null || phone === '') return null;
+    if (typeof phone !== 'string' || !/^[0-9+\-\s]{6,30}$/.test(phone.trim())) {
+        return 'Phone must be 6-30 characters using digits, spaces, + or -';
+    }
+    return null;
+};
+
+// Turns a URL id like "12" into the number 12. Returns null if it is not a positive whole number.
+const parseId = (value) => {
+    const id = Number(value);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    return id;
+};
+
+// Sign-up form for a restaurant (UC01)
+const validateRegistration = (body) => {
+    return validateText(body.businessName, 'Business name', 150)
+        || validateEmail(normalizeEmail(body.email))
+        || validatePassword(body.password)
+        || validatePhone(body.phone)
+        || validateOptionalText(body.address, 'Address', 255);
+};
+
+// Admin creating or editing a user (UC11). The password is only required when creating.
+const validateUserForm = (body, passwordRequired) => {
+    const baseError = validateText(body.businessName, 'Business name', 150)
+        || validateEmail(normalizeEmail(body.email))
+        || validatePhone(body.phone)
+        || validateOptionalText(body.address, 'Address', 255);
+    if (baseError) return baseError;
+
+    if (!ROLES.includes(body.role)) return 'Role must be admin or client';
+    if (!APPROVAL_STATUSES.includes(body.approvalStatus)) {
+        return 'Approval status must be pending, approved or rejected';
+    }
+
+    if (passwordRequired || body.password) return validatePassword(body.password);
+    return null;
+};
+
 module.exports = {
-    sanitizeInput,
+    APPROVAL_STATUSES,
+    normalizeEmail,
     isValidEmail,
     isStrongPassword,
-    validateRequired,
     validateEmail,
-    validatePassword
+    validatePassword,
+    parseId,
+    validateRegistration,
+    validateUserForm
 };
