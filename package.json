@@ -1,23 +1,15 @@
 {
-  "name": "web-backend-base",
+  "name": "provisions-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Provisions - B2B wholesale food supplier platform: Node.js, Express and MySQL REST API",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/TKH-EH27/web-backend-base.git"
+    "start": "node server.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "Areej Elkenani",
   "license": "ISC",
   "type": "commonjs",
-  "bugs": {
-    "url": "https://github.com/TKH-EH27/web-backend-base/issues"
-  },
-  "homepage": "https://github.com/TKH-EH27/web-backend-base#readme",
   "dependencies": {
     "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",
