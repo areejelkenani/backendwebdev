@@ -156,8 +156,37 @@ const toProductValues = (body) => {
     };
 };
 
+const ORDER_STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
+
+// Order body (UC07): items must be a non-empty list of { productId, quantity }.
+// Each product may appear only once, and quantities must be whole numbers of at least 1.
+// MOQ and stock are checked later by the order service, because they need the database.
+const validateOrderItems = (items) => {
+    if (!Array.isArray(items) || items.length === 0) {
+        return 'Order must contain at least one item';
+    }
+    if (items.length > 50) {
+        return 'An order can contain at most 50 different products';
+    }
+
+    const seen = [];
+    for (const item of items) {
+        if (!item || typeof item !== 'object') return 'Each item must have a productId and a quantity';
+
+        const productId = parseId(item.productId);
+        if (!productId) return 'Each productId must be a positive whole number';
+        if (!isWholeNumberAtLeast(item.quantity, 1)) return 'Each quantity must be a whole number of at least 1';
+
+        if (seen.includes(productId)) return 'Each product can appear only once in an order';
+        seen.push(productId);
+    }
+    return null;
+};
+
 module.exports = {
     APPROVAL_STATUSES,
+    ORDER_STATUSES,
+    validateOrderItems,
     normalizeEmail,
     isValidEmail,
     isStrongPassword,

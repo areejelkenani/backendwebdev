@@ -47,8 +47,57 @@ const toSalesSummaryView = (row) => {
     };
 };
 
+// One row in an order history list
+const toOrderSummaryView = (row) => {
+    return {
+        id: row.id,
+        clientId: row.client_id,
+        businessName: row.business_name || null, // only filled in for the admin's list
+        status: row.status,
+        totalAmount: Number(row.total_amount),
+        itemCount: Number(row.item_count),
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+    };
+};
+
+// Invoice ViewModel: turns the INNER JOIN rows (one per product) into one invoice object.
+// It shows the price applied to each line and whether it was the bulk or the standard price.
+const toInvoiceView = (rows) => {
+    const first = rows[0];
+    const lines = rows.map((row) => ({
+        productId: row.product_id,
+        productName: row.product_name,
+        unit: row.unit,
+        quantity: row.quantity,
+        unitPriceApplied: Number(row.unit_price_applied),
+        priceType: row.is_bulk_price ? 'Bulk price' : 'Standard price',
+        lineTotal: Number(row.line_total)
+    }));
+
+    return {
+        invoiceNumber: `INV-${String(first.order_id).padStart(5, '0')}`, // e.g. INV-00007
+        orderId: first.order_id,
+        status: first.status,
+        orderDate: first.created_at,
+        lastUpdated: first.updated_at,
+        client: {
+            id: first.client_id,
+            businessName: first.business_name,
+            email: first.email,
+            phone: first.phone || null,
+            address: first.address || null
+        },
+        lines,
+        itemCount: lines.length,
+        totalAmount: Number(first.total_amount)
+    };
+};
+
 module.exports = {
     toUserView,
     toProductView,
-    toSalesSummaryView
+    toSalesSummaryView,
+    toOrderSummaryView,
+    toInvoiceView
 };
