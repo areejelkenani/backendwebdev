@@ -1,190 +1,117 @@
-const jwt = require('jsonwebtoken');
+// controllers/authController.js
+// Handles sign-up, login, "who am I" and logout (UC01 and UC02).
+// The session is a JWT kept ONLY in the HttpOnly authToken cookie:
+// it is never put in the JSON body, in localStorage or in an Authorization header.
+
 const bcrypt = require('bcrypt');
-const { db } = require('../db');
-const dotenv = require('dotenv');
-const {
-    sanitizeInput,
-    validateRequired,
-    validateEmail,
-    validatePassword
-} = require('../utils/validators');
-const signToken = require('../utils/signToken')
+const userModel = require('../models/userModel');
+const { signToken } = require('../utils/signToken');
+const { authCookieOptions, clearAuthCookieOptions } = require('../utils/cookieOptions');
+const { toUserView } = require('../utils/viewModels');
+const { logSecurityEvent } = require('../utils/securityLogger');
+const { normalizeEmail, validateRegistration } = require('../utils/validators');
 
-dotenv.config();
-
-const registerUser = async (req, res) => {
-    const { username, email, password } = req.body;
-
-    // 1. Clean input
-    const cleanUsername = sanitizeInput(username);
-    const cleanEmail = sanitizeInput(email);
-
-    // Do NOT trim or lowercase passwords
-    const cleanPassword = password;
-
-    // 2. Check required fields
-    const requiredError = validateRequired(
-        {
-            username: cleanUsername,
-            email: cleanEmail,
-            password: cleanPassword
-        },
-        ['username', 'email', 'password']
-    );
-
-    if (requiredError) {
-        return res.status(400).json({
-            message: requiredError
-        });
-    }
-
-    // 3. Validate email
-    const emailError = validateEmail(cleanEmail);
-
-    if (emailError) {
-        return res.status(400).json({
-            message: emailError
-        });
-    }
-
-    // 4. Validate password
-    const passwordError = validatePassword(cleanPassword);
-
-    if (passwordError) {
-        return res.status(400).json({
-            message: passwordError
-        });
-    }
-
-    // 5. Hash password using bcrypt
+// POST /auth/register
+// A restaurant signs up. The account starts as 'pending' and no cookie is given:
+// the client must wait for the admin to approve it before ordering.
+const register = async (req, res, next) => {
     try {
-        const hashedPassword = await bcrypt.hash(cleanPassword, 12);
+        const error = validateRegistration(req.body);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
 
-        // 6. Parameterized query
-        const query = `
-            INSERT INTO USERS (USERNAME, EMAIL, PASSWORD, ROLE)
-            VALUES (?, ?, ?, ?)
-        `;
+        const email = normalizeEmail(req.body.email);
+        const existing = await userModel.findUserByEmail(email);
+        if (existing) {
+            return res.status(409).json({ message: 'An account with this email already exists' });
+        }
 
-        const [result] = await db.query(query, [
-            cleanUsername,
-            cleanEmail,
-            hashedPassword,
-            'user'
-        ]);
-
-        // create token
-        const token = signToken(result.insertId, 'user');
-
-        // set token in cookie
-        res.cookie('jwt', token, {
-            httpOnly: true,
-            secure: false, // Set to true in production
-            sameSite: 'lax', // Adjust based on your needs
-            maxAge: 60 * 60 * 1000 // 1 hour
+        const passwordHash = await bcrypt.hash(req.body.password, 12);
+        const newId = await userModel.createUser({
+            businessName: req.body.businessName.trim(),
+            email,
+            passwordHash,
+            role: 'client',          // sign-up can never create an admin
+            approvalStatus: 'pending',
+            phone: req.body.phone ? req.body.phone.trim() : null,
+            address: req.body.address ? req.body.address.trim() : null
         });
 
+        const user = await userModel.findUserById(newId);
         return res.status(201).json({
-            message: 'User registered successfully',
-            token: token
+            message: 'Account created. You can place orders once the supplier approves your account',
+            user: toUserView(user)
         });
-
     } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({
-                message: 'Email already exists'
-            });
-        }
-
-        return res.status(500).json({
-            message: 'Registration error'
-        });
+        return next(error);
     }
 };
 
-const loginUser = async (req, res) => {
-    const { email, password } = req.body;
-
-    const cleanEmail = sanitizeInput(email);
-
-    if (!cleanEmail || !password) {
-        return res.status(400).json({
-            message: 'Please provide both email and password.'
-        });
-    }
-
-    // Parameterized query prevents SQL injection
-    const query = `
-        SELECT * FROM USERS WHERE EMAIL = ?
-    `;
-
+// POST /auth/login   (protected by loginLimiter: 5 attempts per minute)
+const login = async (req, res, next) => {
     try {
-        const [users] = await db.query(query, [
-            cleanEmail
-        ]);
+        const email = normalizeEmail(req.body.email);
+        const password = req.body.password;
 
-        if (users.length === 0) {
-            return res.status(401).json({
-                message: 'Invalid email or password.'
-            });
+        if (!email || typeof password !== 'string' || !password) {
+            return res.status(400).json({ message: 'Email and password are required' });
         }
 
-        const user = users[0];
+        const user = await userModel.findUserByEmail(email);
 
-        // Compare entered password with stored hash
-        const isMatch = await bcrypt.compare(
-            password,
-            user.PASSWORD
-        );
-
-        if (!isMatch) {
-            return res.status(401).json({
-                message: 'Invalid email or password.'
-            });
+        // Same message for "no such email" and "wrong password", so attackers cannot tell which emails exist
+        const passwordMatches = user ? await bcrypt.compare(password, user.password) : false;
+        if (!user || !passwordMatches) {
+            logSecurityEvent('LOGIN_FAILED', { email, ip: req.ip });
+            return res.status(401).json({ message: 'Invalid email or password' });
         }
 
-        // create token
-        const token = signToken(user.ID, user.ROLE);
+        if (user.approval_status === 'rejected') {
+            logSecurityEvent('LOGIN_BLOCKED_REJECTED', { userId: user.id });
+            return res.status(403).json({ message: 'This account has been rejected by the supplier' });
+        }
 
-        // Set token in cookie
-        res.cookie('jwt', token, {
-            httpOnly: true,
-            secure: false, // Set to true in production
-            sameSite: 'lax', 
-            maxAge: 60 * 60 * 1000 // 1 hour
-        });
+        const token = signToken(user.id, user.role);
+        res.cookie('authToken', token, authCookieOptions);
 
+        const safeUser = await userModel.findUserById(user.id);
         return res.status(200).json({
-            message: 'User logged in successfully',
-            user: {
-                id: user.ID,
-                username: user.USERNAME,
-                email: user.EMAIL,
-                role: user.ROLE
-            }
+            message: 'Logged in successfully',
+            user: toUserView(safeUser)
         });
-
     } catch (error) {
-        return res.status(500).json({
-            message: 'Login error'
-        });
+        return next(error);
     }
 };
 
-const logoutUser = (req, res) => {
-    res.clearCookie('jwt', {
-        httpOnly: true,
-        secure: false, // Set to true in production
-        sameSite: 'lax'
-    });
+// GET /auth/me   (verifyToken runs first)
+// Lets the frontend check who is logged in after a page refresh.
+// The approval status is read fresh from MySQL, so a newly approved client sees it straight away.
+const getMe = async (req, res, next) => {
+    try {
+        const user = await userModel.findUserById(req.user.id);
+        if (!user) {
+            res.clearCookie('authToken', clearAuthCookieOptions);
+            return res.status(401).json({ message: 'Account no longer exists' });
+        }
+        return res.status(200).json({ user: toUserView(user) });
+    } catch (error) {
+        return next(error);
+    }
+};
 
-    return res.status(200).json({
-        message: 'User logged out successfully'
-    });
-}
+// POST /auth/logout
+// Clears the authToken cookie. A copied token would still be valid until it expires (1 hour),
+// which is why the token lifetime is kept short.
+const logout = (req, res) => {
+    res.clearCookie('authToken', clearAuthCookieOptions);
+    return res.status(200).json({ message: 'Logged out successfully' });
+};
 
 module.exports = {
-    registerUser,
-    loginUser,
-    logoutUser
+    register,
+    login,
+    getMe,
+    logout
 };

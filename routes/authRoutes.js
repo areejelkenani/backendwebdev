@@ -1,19 +1,16 @@
+// routes/authRoutes.js
+// URLs under /auth. Only /me needs a logged-in user; login also passes through the rate limiter.
+
 const express = require('express');
-const {
-    registerUser, 
-    loginUser,
-    logoutUser
-} = require('../controllers/authController');
+const { register, login, getMe, logout } = require('../controllers/authController');
+const { verifyToken } = require('../middlewares/verifyToken');
+const { loginLimiter } = require('../middlewares/rateLimiter');
 
-const authRouter = express.Router();
+const router = express.Router();
 
-// Register a new user
-authRouter.post('/register', registerUser);
+router.post('/register', register);
+router.post('/login', loginLimiter, login);
+router.get('/me', verifyToken, getMe);
+router.post('/logout', logout);
 
-// Login a user
-authRouter.post('/login', loginUser);
-
-// Logout a user
-authRouter.post('/logout', logoutUser);
-
-module.exports = authRouter;
+module.exports = router;

@@ -1,29 +1,29 @@
+// routes/userRoutes.js
+// URLs under /users. Every route here is admin-only:
+// verifyToken (401 if not logged in) -> verifyRole('admin') (403 if not admin) -> controller
+
 const express = require('express');
 const {
-  retrieveAllUsers,
-  createUser,
-  retrieveUserById,
-  updateUserById,
-  deleteUserById,
-  getEmployeesAndManagers
+    getUsers,
+    getUserById,
+    createUser,
+    updateUser,
+    updateApproval,
+    deleteUser
 } = require('../controllers/userController');
+const { verifyToken } = require('../middlewares/verifyToken');
+const { verifyRole } = require('../middlewares/verifyRole');
 
-const { verifyAdmin } = require('../middlewares/authMiddlewares');
+const router = express.Router();
 
-const userRouter = express.Router();
+// Applies the two checks to every route below
+router.use(verifyToken, verifyRole('admin'));
 
-userRouter.use(verifyAdmin);
+router.get('/', getUsers);
+router.post('/', createUser);
+router.get('/:id', getUserById);
+router.put('/:id', updateUser);
+router.patch('/:id/approval', updateApproval);
+router.delete('/:id', deleteUser);
 
-// All users
-userRouter.post('/', createUser)        // Add new user
-userRouter.get('/', retrieveAllUsers);  // Get all users
-
-// Specific user
-userRouter.get('/:id', retrieveUserById); // Get a specific user
-userRouter.put('/:id', updateUserById); // Update a specific user
-userRouter.delete('/:id', deleteUserById); // Delete a specific user
-
-// Get employees and their managers
-userRouter.get('/managers', getEmployeesAndManagers);
-
-module.exports = userRouter; 
+module.exports = router;
