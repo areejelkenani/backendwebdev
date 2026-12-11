@@ -9,6 +9,7 @@ const cors = require('cors');
 const { notFound, errorHandler } = require('./middlewares/errorHandler');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
+const productRoutes = require('./routes/productRoutes');
 
 const app = express();
 
@@ -42,6 +43,7 @@ app.get('/', (req, res) => {
 // Feature routes
 app.use('/auth', authRoutes);
 app.use('/users', userRoutes);
+app.use('/products', productRoutes);
 
 // Any URL that matched no route
 app.use(notFound);
