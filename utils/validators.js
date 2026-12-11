@@ -94,6 +94,68 @@ const validateUserForm = (body, passwordRequired) => {
     return null;
 };
 
+// A price: a number above 0 with at most 2 decimal places (e.g. 12.5 or 12.50).
+// Decimals in JavaScript are not exact (0.07 * 100 = 7.000000000000001),
+// so "2 decimals" is checked by comparing with the rounded value and allowing a tiny difference.
+// Only real numbers or number-like text count (Number(true) would otherwise become 1)
+const isNumberInput = (value) => {
+    return (typeof value === 'number' || typeof value === 'string') && String(value).trim() !== '';
+};
+
+const isValidPrice = (value) => {
+    if (!isNumberInput(value)) return false;
+    const price = Number(value);
+    if (!Number.isFinite(price) || price <= 0) return false;
+    const cents = price * 100;
+    return Math.abs(cents - Math.round(cents)) < 0.000001;
+};
+
+// A whole number that is at least the given minimum
+const isWholeNumberAtLeast = (value, minimum) => {
+    if (!isNumberInput(value)) return false;
+    const number = Number(value);
+    return Number.isInteger(number) && number >= minimum;
+};
+
+// Product form (UC05). Checks every field, then the rules that link fields together.
+const validateProductForm = (body) => {
+    const textError = validateText(body.name, 'Product name', 150)
+        || validateOptionalText(body.category, 'Category', 80)
+        || validateText(body.unit, 'Unit', 30);
+    if (textError) return textError;
+
+    if (!isValidPrice(body.unitPrice)) return 'Unit price must be a number above 0 with up to 2 decimals';
+    if (!isValidPrice(body.bulkUnitPrice)) return 'Bulk unit price must be a number above 0 with up to 2 decimals';
+    if (!isWholeNumberAtLeast(body.minOrderQty, 1)) return 'Minimum order quantity must be a whole number of at least 1';
+    if (!isWholeNumberAtLeast(body.bulkTierQty, 1)) return 'Bulk tier quantity must be a whole number of at least 1';
+    if (!isWholeNumberAtLeast(body.stockQty, 0)) return 'Stock quantity must be a whole number of 0 or more';
+    if (!isWholeNumberAtLeast(body.lowStockThreshold, 0)) return 'Low-stock threshold must be a whole number of 0 or more';
+
+    // Business rules: the bulk tier starts at or above the MOQ, and the bulk price is never higher than the normal price
+    if (Number(body.bulkTierQty) < Number(body.minOrderQty)) {
+        return 'Bulk tier quantity cannot be lower than the minimum order quantity';
+    }
+    if (Number(body.bulkUnitPrice) > Number(body.unitPrice)) {
+        return 'Bulk unit price cannot be higher than the normal unit price';
+    }
+    return null;
+};
+
+// Turns a validated product form into clean values for the model (trimmed text, real numbers)
+const toProductValues = (body) => {
+    return {
+        name: body.name.trim(),
+        category: body.category ? body.category.trim() : null,
+        unit: body.unit.trim(),
+        unitPrice: Number(body.unitPrice),
+        minOrderQty: Number(body.minOrderQty),
+        bulkTierQty: Number(body.bulkTierQty),
+        bulkUnitPrice: Number(body.bulkUnitPrice),
+        stockQty: Number(body.stockQty),
+        lowStockThreshold: Number(body.lowStockThreshold)
+    };
+};
+
 module.exports = {
     APPROVAL_STATUSES,
     normalizeEmail,
@@ -103,5 +165,8 @@ module.exports = {
     validatePassword,
     parseId,
     validateRegistration,
-    validateUserForm
+    validateUserForm,
+    isWholeNumberAtLeast,
+    validateProductForm,
+    toProductValues
 };

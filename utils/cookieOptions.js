@@ -20,7 +20,17 @@ const clearAuthCookieOptions = {
     sameSite: 'strict'
 };
 
+// lastViewedProduct: a harmless preference cookie (just a product id), separate from authToken.
+// It is still httpOnly because only the server needs to read it.
+const lastViewedCookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: 24 * ONE_HOUR // 1 day
+};
+
 module.exports = {
     authCookieOptions,
-    clearAuthCookieOptions
+    clearAuthCookieOptions,
+    lastViewedCookieOptions
 };
