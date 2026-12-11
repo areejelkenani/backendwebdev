@@ -1,214 +1,202 @@
-const { db } = require('../db');
+// controllers/userController.js
+// Admin-only user management: list, view, create, edit, delete (UC11) and approve/reject clients (UC03).
+// The route file runs verifyToken and verifyRole('admin') before every function here.
+
 const bcrypt = require('bcrypt');
+const userModel = require('../models/userModel');
+const { toUserView } = require('../utils/viewModels');
+const { logSecurityEvent } = require('../utils/securityLogger');
 const {
-    validatePassword
+    APPROVAL_STATUSES,
+    normalizeEmail,
+    parseId,
+    validateUserForm
 } = require('../utils/validators');
 
-// Retrieve all users
-const retrieveAllUsers = async (req, res) => {
+// GET /users            -> all users
+// GET /users?status=pending -> only users waiting for approval
+const getUsers = async (req, res, next) => {
     try {
-        const query = "SELECT * FROM USERS";
-        const [users] = await db.query(query);
-    
-        return res.status(200).json({
-            status: "success",
-            results: users.length,
-            data: users
-        });
+        const status = req.query.status;
+        if (status && !APPROVAL_STATUSES.includes(status)) {
+            return res.status(400).json({ message: 'Status must be pending, approved or rejected' });
+        }
+        const rows = await userModel.getUsers(status);
+        return res.status(200).json({ users: rows.map(toUserView) });
     } catch (error) {
-        return res.status(500).json({
-            message: "Database error",
-        });
+        return next(error);
     }
 };
 
-const createUser = async (req, res) => {
-    const { username, email, password, role } = req.body;
-
-    if (!username || !email || !password || !role) {
-        return res.status(400).json({
-            message: "Please provide all required fields"
-        });
-    }
-
-    const query = `INSERT INTO USERS (USERNAME, EMAIL, PASSWORD, ROLE)
-    VALUES(?, ?, ?, ?)
-    `;
-    
-    const passwordError = validatePassword(password);
-    if (passwordError) {
-        return res.status(400).json({
-            message: passwordError
-        });
-    }
-
+// GET /users/:id
+const getUserById = async (req, res, next) => {
     try {
-        const hashedPassword = await bcrypt.hash(password, 12);
+        const id = parseId(req.params.id);
+        if (!id) {
+            return res.status(400).json({ message: 'User id must be a positive whole number' });
+        }
+        const user = await userModel.findUserById(id);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        return res.status(200).json({ user: toUserView(user) });
+    } catch (error) {
+        return next(error);
+    }
+};
 
-        const [result] = await db.query(query, [username, email, hashedPassword, role]);
+// POST /users
+// The admin creates an account directly (for example, a client they have already checked).
+const createUser = async (req, res, next) => {
+    try {
+        const error = validateUserForm(req.body, true);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
 
-        const createdUserQuery = `SELECT * FROM USERS WHERE ID = ?`;
+        const email = normalizeEmail(req.body.email);
+        if (await userModel.findUserByEmail(email)) {
+            return res.status(409).json({ message: 'An account with this email already exists' });
+        }
 
-        const [newUser] = await db.query(createdUserQuery, [result.insertId]);
+        const passwordHash = await bcrypt.hash(req.body.password, 12);
+        const newId = await userModel.createUser({
+            businessName: req.body.businessName.trim(),
+            email,
+            passwordHash,
+            role: req.body.role,
+            approvalStatus: req.body.approvalStatus,
+            phone: req.body.phone ? req.body.phone.trim() : null,
+            address: req.body.address ? req.body.address.trim() : null
+        });
 
-        return res.status(201).json({
-            message: "User created successfully",
-            data: newUser[0]
+        const user = await userModel.findUserById(newId);
+        return res.status(201).json({ message: 'User created', user: toUserView(user) });
+    } catch (error) {
+        return next(error);
+    }
+};
+
+// PUT /users/:id
+// Replaces the user's details. The password changes only if a new one is sent.
+const updateUser = async (req, res, next) => {
+    try {
+        const id = parseId(req.params.id);
+        if (!id) {
+            return res.status(400).json({ message: 'User id must be a positive whole number' });
+        }
+
+        const error = validateUserForm(req.body, false);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
+
+        const existing = await userModel.findUserById(id);
+        if (!existing) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        // Stops the admin from accidentally removing their own admin access
+        if (id === req.user.id && req.body.role !== 'admin') {
+            return res.status(409).json({ message: 'You cannot remove your own admin role' });
+        }
+
+        const email = normalizeEmail(req.body.email);
+        const sameEmailUser = await userModel.findUserByEmail(email);
+        if (sameEmailUser && sameEmailUser.id !== id) {
+            return res.status(409).json({ message: 'Another account already uses this email' });
+        }
+
+        await userModel.updateUser(id, {
+            businessName: req.body.businessName.trim(),
+            email,
+            role: req.body.role,
+            approvalStatus: req.body.approvalStatus,
+            phone: req.body.phone ? req.body.phone.trim() : null,
+            address: req.body.address ? req.body.address.trim() : null
+        });
+
+        if (req.body.password) {
+            const passwordHash = await bcrypt.hash(req.body.password, 12);
+            await userModel.updatePassword(id, passwordHash);
+        }
+
+        const user = await userModel.findUserById(id);
+        return res.status(200).json({ message: 'User updated', user: toUserView(user) });
+    } catch (error) {
+        return next(error);
+    }
+};
+
+// PATCH /users/:id/approval   body: { "status": "approved" } or { "status": "rejected" }   (UC03)
+const updateApproval = async (req, res, next) => {
+    try {
+        const id = parseId(req.params.id);
+        if (!id) {
+            return res.status(400).json({ message: 'User id must be a positive whole number' });
+        }
+
+        const status = req.body.status;
+        if (status !== 'approved' && status !== 'rejected') {
+            return res.status(400).json({ message: 'Status must be approved or rejected' });
+        }
+
+        const user = await userModel.findUserById(id);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        if (user.role !== 'client') {
+            return res.status(409).json({ message: 'Only client accounts need approval' });
+        }
+        if (user.approval_status !== 'pending') {
+            return res.status(409).json({ message: `This account is already ${user.approval_status}` });
+        }
+
+        await userModel.updateApprovalStatus(id, status);
+        logSecurityEvent('CLIENT_APPROVAL', { adminId: req.user.id, clientId: id, decision: status });
+
+        const updated = await userModel.findUserById(id);
+        return res.status(200).json({
+            message: `Client ${status}`,
+            user: toUserView(updated)
         });
     } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
+        return next(error);
+    }
+};
+
+// DELETE /users/:id
+const deleteUser = async (req, res, next) => {
+    try {
+        const id = parseId(req.params.id);
+        if (!id) {
+            return res.status(400).json({ message: 'User id must be a positive whole number' });
+        }
+        if (id === req.user.id) {
+            return res.status(409).json({ message: 'You cannot delete your own account' });
+        }
+
+        const deleted = await userModel.deleteUser(id);
+        if (deleted === 0) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        return res.status(200).json({ message: 'User deleted' });
+    } catch (error) {
+        // MySQL error when the user still has orders (foreign key from orders.client_id)
+        if (error.code === 'ER_ROW_IS_REFERENCED_2') {
             return res.status(409).json({
-                message: 'Email already exists'
+                message: 'This user has orders and cannot be deleted. Reject the account instead'
             });
         }
-
-        return res.status(500).json({
-            message: "Database error"
-        });
-    }
-};  
-
-// Retrieve a specific user by ID
-const retrieveUserById = async (req, res) => {
-    const id = req.params.id;
-    const query = `SELECT * FROM USERS WHERE ID = ?`;
-    console.log(query)
-
-    try {
-        const [users] = await db.query(query, [id]);
-        console.log(users);
-
-        if (users.length === 0) {
-            return res.status(404).json({
-                message: "User not found"
-            });
-        }
-
-        return res.status(200).json({
-            status: "success",
-            data: users
-        });
-
-    } catch (error) {
-        return res.status(500).json({
-            message: "Database error",
-        });
+        return next(error);
     }
 };
-
-// Update a specific user by ID partial update
-const updateUserById = async (req, res) => {
-    const id = Number(req.params.id);
-    const { username, email, password, role } = req.body;
-
-    if (!username && !email && !password && !role) {
-        return res.status(400).json({
-            message: "Please provide at least one field to update."
-        });
-    }
-
-    const selectQuery = `SELECT * FROM USERS WHERE ID = ${id}`;
-    const [users] = await db.query(selectQuery);
-
-    if (users.length === 0) {
-        return res.status(404).json({
-            message: "User not found"
-        });
-    }
-
-    const updatedUsername = username || users[0].USERNAME;
-    const updatedEmail = email || users[0].EMAIL;
-    const updatedPassword = password || users[0].PASSWORD;
-    const updatedRole = role || users[0].ROLE;
-
-    const query = `
-        UPDATE USERS
-        SET USERNAME = '${updatedUsername}',
-            EMAIL = '${updatedEmail}',
-            PASSWORD = '${updatedPassword}',
-            ROLE = '${updatedRole}'
-        WHERE ID = ${id}
-    `;
-
-    try {
-        const [result] = await db.query(query);
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({
-                message: "User not found"
-            });
-        }
-
-        const updatedUserQuery = `SELECT * FROM USERS WHERE ID = ${id}`;
-        const [updatedUser] = await db.query(updatedUserQuery);
-
-        return res.status(200).json({
-            message: "User updated successfully",
-            data: updatedUser
-        });
-
-    } catch (error) {
-        return res.status(500).json({
-            message: "Database error",
-        });
-    }
-};
-
-// Delete a specific user by ID
-const deleteUserById = async (req, res) => {
-    const id = Number(req.params.id);
-    const query = `DELETE FROM USERS WHERE ID = ${id}`;
-
-    try {
-        const [result] = await db.query(query);
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({
-                message: "User not found"
-            });
-        }
-
-        return res.status(200).json({
-            message: "User deleted successfully"
-        });
-    } catch (error) {
-        return res.status(500).json({
-            message: "Database error",
-        });
-    }
-};
-
-const getEmployeesAndManagers = async (req, res) => {
-    try {
-        const query = `SELECT
-            e.ID,
-            e.USERNAME AS Employee,
-            m.USERNAME AS Manager
-
-            FROM USERS AS e
-
-            LEFT JOIN USERS AS m
-                ON e.MANAGER_ID = m.ID;
-        `;
-        const [users] = await db.query(query);
-
-        return res.status(200).json({
-            status: "success",
-            results: users.length,
-            data: users
-        });
-    } catch (error) {
-        return res.status(500).json({
-            message: "Database error",
-        });
-    }
-}
 
 module.exports = {
-    retrieveAllUsers,
+    getUsers,
+    getUserById,
     createUser,
-    retrieveUserById,
-    updateUserById,
-    deleteUserById,
-    getEmployeesAndManagers
+    updateUser,
+    updateApproval,
+    deleteUser
 };
