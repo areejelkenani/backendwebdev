@@ -4,18 +4,12 @@
 // so every other route keeps working normally (Lab 9.2).
 
 const { rateLimit } = require('express-rate-limit');
-const { logSecurityEvent } = require('../utils/securityLogger');
 
 const loginLimiter = rateLimit({
     windowMs: 60 * 1000, // 1 minute
-    limit: 5,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    handler: (req, res) => {
-        logSecurityEvent('LOGIN_RATE_LIMITED', { ip: req.ip });
-        return res.status(429).json({
-            message: 'Too many login attempts. Please wait a minute and try again'
-        });
+    max: 5, // 5 login attempts from one IP address in that minute
+    message: {
+        message: 'Too many login attempts. Please wait a minute and try again'
     }
 });
 

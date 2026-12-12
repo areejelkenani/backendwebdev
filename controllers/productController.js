@@ -132,7 +132,7 @@ const getLowStock = async (req, res, next) => {
 const getSalesSummary = async (req, res, next) => {
     try {
         const rows = await productModel.getSalesSummary();
-        return res.status(200).json({ summary: rows.map(toSalesSummaryView) });
+        return res.status(200).json({ summary: toSalesSummaryView(rows) });
     } catch (error) {
         return next(error);
     }

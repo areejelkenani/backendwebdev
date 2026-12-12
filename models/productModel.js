@@ -76,18 +76,16 @@ const getLowStockProducts = async () => {
 };
 
 // Sales summary (UC06) using a LEFT JOIN:
-// every product appears, even one that has never been ordered (its totals show as 0).
-// Items from cancelled orders are not counted, because the second join only matches orders that are not cancelled.
+// every product appears, even one that has never been ordered (its order columns come back as NULL).
+// Returns one row per product per order line. toSalesSummaryView adds the rows up per product
+// and skips lines that belong to cancelled orders.
 const getSalesSummary = async () => {
     const query = `SELECT p.id, p.name, p.unit, p.stock_qty,
-                          COUNT(DISTINCT o.id) AS order_count,
-                          COALESCE(SUM(CASE WHEN o.id IS NOT NULL THEN oi.quantity END), 0) AS units_sold,
-                          COALESCE(SUM(CASE WHEN o.id IS NOT NULL THEN oi.line_total END), 0) AS revenue
+                          oi.order_id, oi.quantity, oi.line_total, o.status
                    FROM products p
                    LEFT JOIN order_items oi ON oi.product_id = p.id
-                   LEFT JOIN orders o ON o.id = oi.order_id AND o.status <> 'cancelled'
-                   GROUP BY p.id, p.name, p.unit, p.stock_qty
-                   ORDER BY units_sold DESC, p.name`;
+                   LEFT JOIN orders o ON o.id = oi.order_id
+                   ORDER BY p.name`;
     const [rows] = await db.execute(query);
     return rows;
 };
