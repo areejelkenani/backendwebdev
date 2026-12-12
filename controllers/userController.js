@@ -1,6 +1,6 @@
 // controllers/userController.js
 // Admin-only user management: list, view, create, edit, delete (UC11) and approve/reject clients (UC03).
-// The route file runs verifyToken and verifyRole('admin') before every function here.
+// The route file runs verifyToken and verifyAdmin before every function here.
 
 const bcrypt = require('bcrypt');
 const userModel = require('../models/userModel');

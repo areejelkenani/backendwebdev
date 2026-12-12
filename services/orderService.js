@@ -57,7 +57,10 @@ const calculateLine = (product, quantity) => {
 
 // Adds up the line totals (in cents, then back to pounds/dollars)
 const calculateOrderTotal = (lines) => {
-    const totalCents = lines.reduce((sum, line) => sum + toCents(line.lineTotal), 0);
+    let totalCents = 0;
+    for (const line of lines) {
+        totalCents = totalCents + toCents(line.lineTotal);
+    }
     return totalCents / 100;
 };
 
