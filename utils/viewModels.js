@@ -34,17 +34,49 @@ const toProductView = (row) => {
     };
 };
 
-// One row of the admin's sales summary
-const toSalesSummaryView = (row) => {
-    return {
-        productId: row.id,
-        name: row.name,
-        unit: row.unit,
-        stockQty: row.stock_qty,
-        orderCount: Number(row.order_count),
-        unitsSold: Number(row.units_sold),
-        revenue: Number(row.revenue)
-    };
+// The admin's sales summary: adds up the LEFT JOIN rows (one per product per order line) for each product
+const toSalesSummaryView = (rows) => {
+    const summary = [];
+
+    for (const row of rows) {
+        // Find this product's entry, or create it the first time the product appears (totals start at 0)
+        let entry = summary.find((item) => item.productId === row.id);
+        if (!entry) {
+            entry = {
+                productId: row.id,
+                name: row.name,
+                unit: row.unit,
+                stockQty: row.stock_qty,
+                orderCount: 0,
+                unitsSold: 0,
+                revenueCents: 0
+            };
+            summary.push(entry);
+        }
+
+        // A product that was never ordered has no order line (order_id is null).
+        // Lines from cancelled orders are not counted.
+        if (row.order_id !== null && row.status !== 'cancelled') {
+            entry.orderCount = entry.orderCount + 1; // a product appears only once in each order
+            entry.unitsSold = entry.unitsSold + row.quantity;
+            entry.revenueCents = entry.revenueCents + Math.round(Number(row.line_total) * 100);
+        }
+    }
+
+    // Money was added up in whole cents; turn it back into an amount for the response
+    const result = [];
+    for (const entry of summary) {
+        result.push({
+            productId: entry.productId,
+            name: entry.name,
+            unit: entry.unit,
+            stockQty: entry.stockQty,
+            orderCount: entry.orderCount,
+            unitsSold: entry.unitsSold,
+            revenue: entry.revenueCents / 100
+        });
+    }
+    return result;
 };
 
 // One row in an order history list

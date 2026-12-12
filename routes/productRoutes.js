@@ -16,20 +16,20 @@ const {
     getSalesSummary
 } = require('../controllers/productController');
 const { verifyToken } = require('../middlewares/verifyToken');
-const { verifyRole } = require('../middlewares/verifyRole');
+const { verifyAdmin } = require('../middlewares/verifyRole');
 
 const router = express.Router();
 
 router.use(verifyToken);
 
 router.get('/', getProducts);
-router.get('/low-stock', verifyRole('admin'), getLowStock);
-router.get('/sales-summary', verifyRole('admin'), getSalesSummary);
+router.get('/low-stock', verifyAdmin, getLowStock);
+router.get('/sales-summary', verifyAdmin, getSalesSummary);
 router.get('/last-viewed', getLastViewed);
 router.get('/:id', getProductById);
 
-router.post('/', verifyRole('admin'), createProduct);
-router.put('/:id', verifyRole('admin'), updateProduct);
-router.delete('/:id', verifyRole('admin'), deleteProduct);
+router.post('/', verifyAdmin, createProduct);
+router.put('/:id', verifyAdmin, updateProduct);
+router.delete('/:id', verifyAdmin, deleteProduct);
 
 module.exports = router;
